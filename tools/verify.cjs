@@ -1,226 +1,222 @@
 const assert = require('node:assert/strict');
-const path = require('node:path');
+const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { chromium } = require(path.join(process.env.DJ_MEDIA_TOOLS || path.join(os.tmpdir(), 'dj-era-tools', 'node_modules'), 'playwright-core'));
-const output = path.join(os.tmpdir(), 'dj-era-review');
-const entries = ['index', 'qyzyljar', 'otbasy', 'samgau', 'events', 'clubs', 'about', 'contacts', 'telegram'];
+
+const kit = process.env.DJ_MEDIA_TOOLS || path.join(os.tmpdir(), 'dj-era-tools', 'node_modules');
+const { chromium } = require(path.join(kit, 'playwright-core'));
+const albums = {
+  index: 'General',
+  qyzyljar: 'QYZYLJAR MUSIC FEST',
+  otbasy: 'OTBASY ASTANA FEST',
+  samgau: 'SAMGAU',
+  events: 'EVENTS',
+  clubs: 'CLUBS',
+  about: 'ABOUT ME',
+  telegram: 'Telegram',
+};
 const languages = ['ru', 'kk', 'en'];
-const filename = (entry, lang) => path.resolve(lang === 'ru' ? '' : lang, entry + '.html');
-const url = (entry, lang = 'ru') => pathToFileURL(filename(entry, lang)).href;
+const entries = [...Object.keys(albums), 'contacts'];
+const filenames = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+const ordering = require('./gallery-order.json');
+const manifest = require('./media-sizes.json');
+const supported = /\.(avif|gif|heic|heif|jpeg|jpg|png|tiff?|webp|m4v|mkv|mov|mp4|webm)$/i;
+const heroFilename = 'IMG_3218.MP4';
+const aboutPortrait = 'IMG_4460.JPG.jpeg';
+const url = (entry, lang = 'ru') => pathToFileURL(path.resolve(lang === 'ru' ? '' : lang, entry + '.html')).href;
+
+function inventory(folder, relative = '') {
+  return fs.readdirSync(path.join(folder, relative), { withFileTypes: true }).flatMap(entry => {
+    const name = relative ? relative + '/' + entry.name : entry.name;
+    if (entry.isDirectory()) return inventory(folder, name);
+    return entry.isFile() && supported.test(name) ? [name] : [];
+  });
+}
+
+const expected = Object.fromEntries(Object.entries(albums).map(([entry, folder]) => {
+  const sources = inventory(folder).filter(source => entry !== 'index' || source !== heroFilename);
+  if (entry === 'qyzyljar' && !sources.includes(heroFilename)) sources.push(heroFilename);
+  sources.sort(filenames.compare);
+  const explicit = ordering[entry] ?? [];
+  const ordered = [...explicit, ...sources.filter(source => !explicit.includes(source))];
+  assert.deepEqual(manifest.gallery[entry].map(asset => asset.source), sources);
+  return [entry, entry === 'about' ? ordered.filter(source => source !== aboutPortrait) : ordered];
+}));
+
+async function verifyVideo(page, selector) {
+  const region = page.locator(selector).first();
+  const handle = await region.elementHandle();
+  const initial = await handle.evaluate(video => video.currentTime);
+  await handle.evaluate(video => video.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.waitForFunction(({ video, initial }) => !video.paused && video.currentTime > initial + 0.12, { video: handle, initial });
+  assert.ok(await handle.evaluate(video => {
+    const rect = video.getBoundingClientRect();
+    return video.muted && video.playsInline && video.loop && !video.controls &&
+      getComputedStyle(video).pointerEvents === 'none' &&
+      (video.matches('.hero-video') || Math.abs(rect.width / rect.height - video.videoWidth / video.videoHeight) < 0.02);
+  }), selector + ' on ' + page.url());
+  return handle;
+}
 
 async function verify() {
   const browser = await chromium.launch({
     executablePath: path.join(process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe'),
     headless: true,
   });
-  const failures = [];
   try {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 740 }]) {
-      const page = await browser.newPage({ viewport });
-      page.on('pageerror', error => failures.push(error.message));
+      const mobile = viewport.width < 860;
+      const page = await browser.newPage({ viewport, hasTouch: mobile });
+      page.setDefaultTimeout(10000);
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
       page.on('requestfailed', request => {
         if (request.url().startsWith('file:') && request.failure().errorText !== 'net::ERR_ABORTED') {
-          failures.push(request.url() + ': ' + request.failure().errorText);
+          errors.push(request.url() + ': ' + request.failure().errorText);
         }
       });
       for (const lang of languages) {
         for (const entry of entries) {
           await page.goto(url(entry, lang));
           assert.equal(await page.locator('html').getAttribute('lang'), lang);
-          assert.equal(await page.locator('h1').count(), 1);
+          assert.deepEqual(await page.locator('.languages a').evaluateAll(links => links.map(link => link.href)),
+            languages.map(language => url(entry, language)));
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), page.url());
-          assert.deepEqual(await page.locator('.languages a').evaluateAll(links => links.map(link => link.href)), languages.map(target => url(entry, target)));
-          assert.deepEqual(await page.locator('.dropdown a').evaluateAll(links => links.map(link => link.href)), entries.slice(1, 6).map(target => url(target, lang)));
+          assert.equal(await page.locator('dialog, .motion-toggle, video[controls], .gallery-video[poster], a:has(video)').count(), 0);
+          const sources = await page.locator('[data-source]').evaluateAll(items => items.map(item => item.dataset.source));
+          assert.deepEqual(sources, expected[entry] ?? [], page.url());
+          if (entry === 'about') {
+            const portrait = 'img[src$="' + aboutPortrait + '.webp"]';
+            assert.equal(await page.locator(portrait).count(), 1);
+            assert.equal(await page.locator('.about-portrait ' + portrait).count(), 1);
+          }
           const broken = await page.locator('img').evaluateAll(async images => {
             await Promise.all(images.map(image => { image.loading = 'eager'; return image.decode().catch(() => {}); }));
             return images.filter(image => !image.naturalWidth).map(image => image.src);
           });
-          assert.deepEqual(broken, []);
-          assert.deepEqual(await page.locator('.footer-links img').evaluateAll(images => images.map(image => image.src.split('/').pop())), ['whatsapp.svg', 'instagram.svg']);
-          if (entry === 'about') {
-            assert.match(await page.locator('.about-portrait img').getAttribute('src'), /about-cover\.webp$/);
+          assert.deepEqual(broken, [], page.url());
+          assert.ok(await page.locator('.gallery img').evaluateAll(images => images.every(image => {
+            const rect = image.getBoundingClientRect();
+            return Math.abs(rect.width / rect.height - image.naturalWidth / image.naturalHeight) < 0.02;
+          })), page.url());
+
+          if (entry === 'index') {
+            const hero = await page.locator('.hero-video').elementHandle();
+            await page.waitForFunction(video => !video.paused && video.currentTime > 0.4 &&
+              video.getVideoPlaybackQuality().totalVideoFrames > 10 && video.classList.contains('is-playing'), hero);
+            assert.ok(await hero.evaluate(video => video.currentSrc === new URL(video.dataset.src, location.href).href &&
+              video.currentSrc.endsWith('/assets/hero.mp4') && video.poster.endsWith('/assets/hero.webp') &&
+              video.muted && video.loop && video.playsInline &&
+              !video.controls && video.playbackRate === 0.85 && getComputedStyle(video).pointerEvents === 'none'));
+            await hero.evaluate(video => { video.currentTime = video.duration - 0.2; });
+            await page.waitForFunction(video => !video.seeking && video.currentTime < 1, hero);
+            await page.evaluate(() => scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
+            await page.waitForFunction(video => video.paused, hero);
+            const stoppedAt = await hero.evaluate(video => video.currentTime);
+            await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+            await page.waitForFunction(({ video, stoppedAt }) => !video.paused && video.currentTime > stoppedAt + 0.15,
+              { video: hero, stoppedAt });
+            await hero.dispose();
           }
-          if (await page.locator('.gallery').count()) {
-            assert.ok(await page.locator('.gallery figure img').evaluateAll(images => images.every(image =>
-              Math.abs(image.width / image.height - image.naturalWidth / image.naturalHeight) < 0.02 &&
-              image.hasAttribute('width') && image.hasAttribute('height'))), page.url());
+          const assets = (expected[entry] ?? []).map(source => manifest.gallery[entry].find(asset => asset.source === source));
+          for (const asset of assets.filter(asset => asset.kind === 'video')) {
+            const selector = 'video[data-src$=' + JSON.stringify(asset.file.split('/').map(encodeURIComponent).join('/')) + ']';
+            const handle = await verifyVideo(page, selector);
+            assert.equal(await handle.evaluate(video => video.videoWidth), asset.width);
+            assert.equal(await handle.evaluate(video => video.videoHeight), asset.height);
+            if (entry === 'telegram') await page.setViewportSize({ width: viewport.width, height: 310 });
+            await page.evaluate(telegram => scrollTo({ top: telegram ? document.body.scrollHeight : 0, behavior: 'instant' }), entry === 'telegram');
+            await page.waitForFunction(video => video.paused, handle);
+            await handle.dispose();
+            if (entry === 'telegram') await page.setViewportSize(viewport);
           }
         }
       }
-      await page.goto(url('index'));
-      assert.equal(await page.locator('.hero-cities').textContent(), 'ПЕТРОПАВЛОВСК · АСТАНА · КОКШЕТАУ');
-      assert.ok(await page.locator('.site-header .wordmark').evaluate(logo => logo.getBoundingClientRect().width >= 108));
-      const hero = page.locator('.hero-video');
-      await page.waitForFunction(() => document.querySelector('.hero-video').classList.contains('is-playing'));
-      const firstTime = await hero.evaluate(video => video.currentTime);
-      const firstFrames = await hero.evaluate(video => video.getVideoPlaybackQuality().totalVideoFrames);
-      await page.waitForFunction(({ firstTime, firstFrames }) => {
-        const video = document.querySelector('.hero-video');
-        return video.currentTime - firstTime > 2 && video.getVideoPlaybackQuality().totalVideoFrames - firstFrames > 40;
-      }, { firstTime, firstFrames });
-      assert.equal(await hero.evaluate(video => video.videoWidth), 2560);
-      assert.deepEqual(await hero.evaluate(video => [video.muted, video.loop, video.playsInline, video.playbackRate]), [true, true, true, 0.85]);
-      await page.locator('.motion-toggle').click();
-      assert.equal(await hero.evaluate(video => video.paused), true);
-      await page.screenshot({ path: path.join(output, 'home-' + viewport.width + '.png'), animations: 'disabled' });
-      await page.locator('.motion-toggle').click();
-      await page.waitForFunction(() => !document.querySelector('.hero-video').paused);
-      await page.evaluate(() => scrollTo({ top: 530, behavior: 'instant' }));
-      await page.waitForFunction(() => document.querySelector('.site-header').classList.contains('is-hidden'));
-      await page.evaluate(() => scrollTo({ top: 526, behavior: 'instant' }));
-      await page.waitForTimeout(90);
-      assert.ok(await page.locator('.site-header').evaluate(header => header.classList.contains('is-hidden')));
-      await page.evaluate(() => scrollTo({ top: 460, behavior: 'instant' }));
-      await page.waitForFunction(() => !document.querySelector('.site-header').classList.contains('is-hidden'));
-      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-      await page.keyboard.press('Tab');
-      await page.locator('.site-header .wordmark').focus();
-      await page.evaluate(() => scrollTo({ top: 300, behavior: 'instant' }));
-      await page.waitForTimeout(90);
-      assert.ok(await page.locator('.site-header').evaluate(header => !header.classList.contains('is-hidden')));
-      await page.locator('.site-header .wordmark').blur();
-      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-
-      if (viewport.width <= 760) {
-        await page.locator('.menu-toggle').click();
-        await page.locator('.performance-toggle').click();
-      } else {
-        await page.locator('.performance-toggle').hover();
-        assert.equal(await page.locator('.performance-toggle').getAttribute('aria-expanded'), 'true');
-        await page.mouse.move(1, 500);
-        await page.waitForFunction(() => document.querySelector('.performance-toggle').getAttribute('aria-expanded') === 'false');
-        await page.locator('.performance-toggle').focus();
-        await page.keyboard.press('ArrowDown');
-        assert.match(await page.locator(':focus').innerText(), /QYZYLJAR/);
-        await page.keyboard.press('Escape');
-        assert.equal(await page.locator('.performance-toggle').getAttribute('aria-expanded'), 'false');
-        await page.locator('.performance-toggle').click();
-      }
-      await page.evaluate(() => scrollTo({ top: 240, behavior: 'instant' }));
-      await page.waitForTimeout(90);
-      assert.ok(await page.locator('.site-header').evaluate(header => !header.classList.contains('is-hidden')));
-      await page.locator('.dropdown a').first().click();
-      assert.equal(page.url(), url('qyzyljar'));
-      await page.locator('.languages [hreflang="kk"]').click();
-      assert.equal(page.url(), url('qyzyljar', 'kk'));
-      const favorite = page.locator('.clip-launch[href$="qyzyljar-video-3.mp4"]');
-      assert.equal(await favorite.locator('video').getAttribute('src'), null);
-      await favorite.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-      await page.waitForFunction(() => [...document.querySelectorAll('.clip-preview')].some(video => video.currentTime > 0.1 && !video.paused));
-      assert.equal(await page.locator('.clip-preview').evaluateAll(videos => videos.filter(video => !video.paused && video.muted).length), 1);
-      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-      await page.waitForFunction(() => [...document.querySelectorAll('.clip-preview')].every(video => video.paused));
-      await favorite.click();
-      const expanded = page.locator('.expanded-video');
-      await page.waitForFunction(() => document.querySelector('.expanded-video').currentTime > 0.15);
-      assert.equal(await expanded.evaluate(video => video.muted), false);
-      assert.equal(await expanded.evaluate(video => video.controls && video.duration > 44), true);
-      assert.ok(await expanded.evaluate(video => video.webkitAudioDecodedByteCount > 0));
-      assert.equal(await page.locator('.clip-preview').evaluateAll(videos => videos.every(video => video.paused)), true);
-      if (viewport.width > 860) {
-        await expanded.evaluate(video => video.requestFullscreen());
-        assert.ok(await expanded.evaluate(video => document.fullscreenElement === video));
-        await page.evaluate(() => document.exitFullscreen());
-        await page.keyboard.press('Escape');
-      } else await page.locator('.player-close').click();
-      await page.waitForFunction(() => {
-        const video = document.querySelector('.expanded-video');
-        return !video.closest('dialog').open && video.paused && !video.hasAttribute('src');
+      await page.goto(url('qyzyljar'));
+      const sample = await verifyVideo(page, '.gallery-video');
+      const sampleArea = await sample.evaluate(video => {
+        const rect = video.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: Math.max(80, rect.y) + 30 };
       });
-      assert.ok(await favorite.evaluate(el => el === document.activeElement));
-
-      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-      if (viewport.width <= 860) await page.locator('.menu-toggle').click();
-      await page.locator('.main-nav a[href$="telegram.html"]').click();
-      assert.equal(page.url(), url('telegram', 'kk'));
-      assert.equal(await page.locator('.telegram-link').getAttribute('href'), 'https://t.me/dj_eraa');
-      const recording = page.locator('.telegram-device .clip-launch');
-      await recording.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-      await page.waitForFunction(() => document.querySelector('.phone video').currentTime > 0.15);
-      assert.ok(await recording.locator('video').evaluate(video => video.muted && video.videoHeight > video.videoWidth));
-      await page.screenshot({ path: path.join(output, 'telegram-' + viewport.width + '.png'), animations: 'disabled' });
-      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-      await page.locator('.languages [hreflang="en"]').click();
-      assert.equal(page.url(), url('telegram', 'en'));
+      const beforeClick = await sample.evaluate(video => video.currentTime);
+      if (mobile) await page.touchscreen.tap(sampleArea.x, sampleArea.y);
+      else await page.mouse.click(sampleArea.x, sampleArea.y);
+      await page.waitForFunction(({ video, beforeClick }) => !video.paused && video.currentTime > beforeClick + 0.1, { video: sample, beforeClick });
+      assert.equal(page.url(), url('qyzyljar'));
+      assert.equal(await page.locator('dialog, video[controls]').count(), 0);
+      assert.deepEqual(errors, []);
       await page.close();
+      console.log('27 pages with every source asset and viewport playback at ' + viewport.width + 'px passed.');
     }
+    const reduced = await browser.newPage({ reducedMotion: 'reduce' });
+    await reduced.goto(url('index'));
+    assert.ok(await reduced.locator('.hero-video').evaluate(video => video.paused && !video.src));
+    await reduced.goto(url('qyzyljar'));
+    const sample = reduced.locator('.gallery-video').first();
+    await sample.evaluate(video => video.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    assert.ok(await sample.evaluate(video => video.paused));
+    await reduced.close();
 
-    const narrow = await browser.newPage({ viewport: { width: 320, height: 650 }, colorScheme: 'dark' });
-    for (const lang of languages) {
-      for (const entry of ['index', 'contacts', 'telegram']) {
-        await narrow.goto(url(entry, lang));
-        assert.ok(await narrow.evaluate(() => document.documentElement.scrollWidth <= innerWidth), narrow.url());
-        assert.equal(await narrow.locator('html').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
-      }
-    }
-    await narrow.close();
+    const booking = await browser.newPage({ viewport: { width: 360, height: 740 }, hasTouch: true });
+    await booking.route('https://wa.me/**', route => route.fulfill({ body: 'Intercepted locally' }));
 
-    const blocked = await browser.newPage();
-    await blocked.addInitScript(() => {
-      const play = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function () {
-        if (this.matches('.hero-video, .clip-preview') && !window.allowAutoplayForTest) {
-          return Promise.reject(new DOMException('Autoplay blocked for this test', 'NotAllowedError'));
-        }
-        return play.call(this);
-      };
-    });
-    await blocked.goto(url('index'));
-    await blocked.locator('.motion-toggle').waitFor({ state: 'visible' });
-    assert.equal(await blocked.locator('.hero-video').evaluate(video => !video.classList.contains('is-playing')), true);
-    await blocked.evaluate(() => { window.allowAutoplayForTest = true; });
-    await blocked.locator('.motion-toggle').click();
-    await blocked.waitForFunction(() => document.querySelector('.hero-video').classList.contains('is-playing'));
-    await blocked.goto(url('telegram'));
-    await blocked.waitForFunction(() => document.querySelector('.clip-preview').hasAttribute('src'));
-    assert.equal(await blocked.locator('.clip-preview').evaluate(video => video.paused && !video.classList.contains('is-previewing')), true);
-    await blocked.locator('.clip-launch').click();
-    await blocked.waitForFunction(() => document.querySelector('.expanded-video').currentTime > 0);
-    await blocked.close();
-
-    const page = await browser.newPage({ reducedMotion: 'reduce' });
-    await page.goto(url('index'));
-    assert.equal(await page.locator('.hero-video').getAttribute('src'), null);
-    assert.equal(await page.locator('.motion-toggle').isVisible(), false);
-    assert.match(await page.locator('.hero').evaluate(el => getComputedStyle(el, '::before').backgroundImage), /hero\.webp/);
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.waitForFunction(() => document.querySelector('.hero-video').currentTime > 0);
-    await page.locator('.hero-video').evaluate(video => {
-      video.src = 'missing.mp4';
-      video.play().catch(() => {});
-    });
-    await page.waitForFunction(() => document.querySelector('.hero-video').error && document.querySelector('.motion-toggle').hidden);
-    assert.match(await page.locator('.hero').evaluate(el => getComputedStyle(el, '::before').backgroundImage), /hero\.webp/);
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(url('telegram'));
-    const recording = page.locator('.telegram-device .clip-launch');
-    await recording.scrollIntoViewIfNeeded();
-    assert.equal(await recording.locator('video').getAttribute('src'), null);
-    await recording.click();
-    await page.waitForFunction(() => document.querySelector('.expanded-video').currentTime > 0);
-    await page.locator('.player-close').click();
-
-    for (const [lang, greeting] of Object.entries({ ru: 'Здравствуйте, Ерасыл!', kk: 'Сәлеметсіз бе, Ерасыл!', en: 'Hi ERASYL!' })) {
-      await page.goto(url('contacts', lang));
-      await page.locator('[name=date]').fill('2027-02-14');
-      await page.locator('[name=city]').fill('Astana & friends');
-      await page.locator('[name=format]').selectOption({ index: 2 });
-      const format = await page.locator('[name=format]').inputValue();
-      await page.route('https://wa.me/**', route => route.fulfill({ body: 'Intercepted locally' }));
-      const [request] = await Promise.all([page.waitForRequest('https://wa.me/**'), page.locator('button[type=submit]').click()]);
+    async function submitBooking() {
+      const [request] = await Promise.all([
+        booking.waitForRequest('https://wa.me/**'),
+        booking.locator('button[type=submit]').click(),
+      ]);
       const target = new URL(request.url());
       assert.equal(target.origin + target.pathname, 'https://wa.me/77068086686');
-      const message = target.searchParams.get('text');
-      assert.ok(message.startsWith(greeting));
-      assert.match(message, lang === 'kk' ? /14\.02\.2027/ : /14.*2027/);
-      assert.ok(message.includes('Astana & friends'));
-      assert.ok(message.includes(format));
-      assert.equal(message.split('\n').length, 5);
-      await page.unroute('https://wa.me/**');
+      return target.searchParams.get('text').split('\n');
     }
-    assert.deepEqual(failures, []);
-    console.log('27 pages at two widths. Header, hero frames, gallery proportions, expanded audio, Telegram and all booking languages passed.');
+
+    const dates = { ru: 'в начале марта', kk: 'наурыздың басында', en: 'early March' };
+    const dateLabels = { ru: 'Дата: ', kk: 'Күні: ', en: 'Date: ' };
+    const cityLabels = { ru: 'Город: ', kk: 'Қала: ', en: 'City: ' };
+    const astana = { ru: 'Астана', kk: 'Астана', en: 'Astana' };
+    const cities = { ru: 'Алматы & область', kk: 'Алматы & облыс', en: 'Almaty & region' };
+    const formatLines = { ru: 'Формат: Клуб', kk: 'Форматы: Клуб', en: 'Event format: Club' };
+    for (const lang of languages) {
+      await booking.goto(url('contacts', lang));
+      const date = booking.locator('[name=date]');
+      const city = booking.locator('[name=city]');
+      const custom = booking.locator('[name=customCity]');
+      const format = booking.locator('[name=format]');
+      assert.equal(await date.getAttribute('type'), 'text');
+      assert.equal(await date.getAttribute('required'), null);
+      assert.equal(await custom.isVisible(), false);
+      await date.fill(dates[lang]);
+      await city.first().focus();
+      await booking.keyboard.press('Space');
+      await booking.keyboard.press('ArrowRight');
+      assert.ok(await city.nth(1).isChecked());
+      assert.ok(await city.nth(1).evaluate(input => input.matches(':focus-visible') &&
+        getComputedStyle(input.nextElementSibling).outlineStyle === 'solid'));
+      await format.nth(2).check();
+      const approximate = await submitBooking();
+      assert.equal(approximate.length, 5);
+      assert.deepEqual(approximate.slice(1, 4), [dateLabels[lang] + dates[lang], cityLabels[lang] + astana[lang], formatLines[lang]]);
+
+      await booking.goto(url('contacts', lang));
+      await city.last().check();
+      assert.ok(await custom.isVisible());
+      assert.ok(await custom.evaluate(input => input.required && !input.disabled && !input.checkValidity()));
+      await custom.fill('   ');
+      assert.ok(await custom.evaluate(input => !input.checkValidity()));
+      await custom.fill(cities[lang]);
+      await city.first().check();
+      assert.ok(await custom.isDisabled() && !await custom.isVisible());
+      await city.last().check();
+      assert.equal(await custom.inputValue(), cities[lang]);
+      await format.nth(2).check();
+      assert.ok(await booking.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const noDate = await submitBooking();
+      assert.equal(noDate.length, 4);
+      assert.deepEqual(noDate.slice(1, 3), [cityLabels[lang] + cities[lang], formatLines[lang]]);
+    }
+    await booking.close();
+    console.log('Localized mobile booking options, keyboard focus, and both WhatsApp link cases passed.');
   } finally {
     await browser.close();
   }

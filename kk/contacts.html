@@ -32,14 +32,36 @@
         <div><p class="eyebrow">DJ ERA · Петропавл · Астана · Көкшетау</p><h1>Байланыс</h1><p class="lead">Күннің бос екенін және өнер көрсету құнын білу үшін WhatsApp арқылы іс-шараңыз туралы жазыңыз.</p>
           <div class="contact-links"><a href="https://wa.me/77068086686"><div>WhatsApp арқылы жазу<small>+7 706 808 6686</small></div><span aria-hidden="true">↗</span></a><a href="https://instagram.com/_eraassyl"><div>DJ ERA Instagram-да<small>@_eraassyl</small></div><span aria-hidden="true">↗</span></a></div>
         </div>
-        <form class="booking-form" action="https://wa.me/77068086686" data-template="[&quot;Сәлеметсіз бе, Ерасыл! Диджей-сетке тапсырыс бергім келеді.&quot;,&quot;Күні: &quot;,&quot;Қала: &quot;,&quot;Форматы: &quot;,&quot;Осы күні боссыз ба? Өнер көрсету құны қанша болады?&quot;]">
-          <label>Күні<input required type="date" name="date"></label>
-          <label>Қала<input required type="text" autocomplete="address-level2" name="city" maxlength="120"></label>
-          <label>Іс-шара форматы<select required name="format"><option value="">Форматты таңдаңыз</option><option>Фестиваль</option><option>Корпоратив</option><option>Клуб</option><option>Басқа</option></select></label>
-          <button class="button solid" type="submit">Өтінімді WhatsApp арқылы жіберу <span aria-hidden="true">↗</span></button>
+        <form class="booking-form" action="https://wa.me/77068086686" data-template="[&quot;Сәлеметсіз бе, Ерасыл! Диджей-сетке тапсырыс бергім келеді.&quot;,&quot;Күні: &quot;,&quot;Қала: &quot;,&quot;Форматы: &quot;,&quot;Осы уақытта боссыз ба? Өнер көрсету құны қанша болады?&quot;,&quot;Қай күндері боссыз? Өнер көрсету құны қанша болады?&quot;]">
+          <label class="booking-field">
+            <span class="booking-field-title">Іс-шара қашан өтеді?<span class="booking-optional" aria-hidden="true">Міндетті емес</span></span>
+            <input type="text" name="date" placeholder="Мысалы, 20 ақпан не наурыздың басы" maxlength="120">
+          </label>
+          <fieldset class="booking-group">
+            <legend>Қала</legend>
+            <div class="booking-choices">
+              <label class="booking-choice"><input type="radio" name="city" value="Петропавл" required><span>Петропавл</span></label>
+              <label class="booking-choice"><input type="radio" name="city" value="Астана" required><span>Астана</span></label>
+              <label class="booking-choice"><input type="radio" name="city" value="Көкшетау" required><span>Көкшетау</span></label>
+              <label class="booking-choice"><input type="radio" name="city" value="other" required><span>Басқа қала</span></label>
+            </div>
+            <label class="booking-field booking-custom-city" hidden>
+              Қала атауы
+              <input type="text" name="customCity" placeholder="Мысалы, Алматы" autocomplete="address-level2" pattern=".*\S.*" maxlength="120" disabled>
+            </label>
+          </fieldset>
+          <fieldset class="booking-group">
+            <legend>Іс-шара форматы</legend>
+            <div class="booking-choices">
+              <label class="booking-choice"><input type="radio" name="format" value="Фестиваль" required><span>Фестиваль</span></label>
+              <label class="booking-choice"><input type="radio" name="format" value="Корпоратив" required><span>Корпоратив</span></label>
+              <label class="booking-choice"><input type="radio" name="format" value="Клуб" required><span>Клуб</span></label>
+              <label class="booking-choice"><input type="radio" name="format" value="Басқа" required><span>Басқа</span></label>
+            </div>
+          </fieldset>
+          <button class="button solid" type="submit">WhatsApp-та жалғастыру <span aria-hidden="true">↗</span></button>
         </form>
       </section></main>
-
   <footer class="site-footer"><div class="wrap footer-inner">
     <a class="wordmark" href="../kk/index.html"><img src="../assets/logo-dark.png" width="984" height="313" alt="DJ ERA BLENDS" loading="lazy" decoding="async"></a>
     <p>Петропавл · Астана · Көкшетау</p>

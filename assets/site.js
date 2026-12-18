@@ -101,62 +101,6 @@
     links[next].focus();
   });
 
-  const hero = document.querySelector('.hero-video');
-  if (hero) {
-    const control = document.querySelector('.motion-toggle');
-    const icon = control.querySelector('span');
-    let userPaused = false;
-
-    function updateControl() {
-      control.setAttribute('aria-label', hero.paused ? control.dataset.play : control.dataset.pause);
-      icon.textContent = hero.paused ? '▶' : 'Ⅱ';
-    }
-
-    function playHero() {
-      if (reduced.matches || userPaused) return;
-      hero.defaultMuted = true;
-      hero.muted = true;
-      hero.defaultPlaybackRate = 0.85;
-      hero.playbackRate = 0.85;
-      if (!hero.hasAttribute('src')) {
-        hero.preload = 'auto';
-        hero.src = hero.dataset.src;
-      }
-      hero.play().catch(() => {
-        if (reduced.matches || hero.error) return;
-        control.hidden = false;
-        updateControl();
-      });
-    }
-
-    hero.addEventListener('playing', () => {
-      const showFrame = () => {
-        if (!hero.error && !reduced.matches) hero.classList.add('is-playing');
-      };
-      if ('requestVideoFrameCallback' in hero) hero.requestVideoFrameCallback(showFrame);
-      else showFrame();
-      control.hidden = false;
-      updateControl();
-    });
-    hero.addEventListener('pause', updateControl);
-    hero.addEventListener('error', () => {
-      hero.classList.remove('is-playing');
-      control.hidden = true;
-    });
-    control.addEventListener('click', () => {
-      userPaused = !hero.paused;
-      if (userPaused) hero.pause();
-      else playHero();
-    });
-    reduced.addEventListener('change', () => {
-      if (reduced.matches) {
-        hero.pause();
-        hero.classList.remove('is-playing');
-      } else playHero();
-    });
-    playHero();
-  }
-
   if ('IntersectionObserver' in window && !reduced.matches) {
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
@@ -172,103 +116,110 @@
     });
   }
 
-  const player = document.querySelector('.video-dialog');
-  if (player) {
-    const expanded = player.querySelector('.expanded-video');
-    const closePlayer = player.querySelector('.player-close');
-    const playerTitle = player.querySelector('h2');
-    const previews = [...document.querySelectorAll('.clip-launch')];
-    let opener;
-    let activePreview;
-    let previewFrame = 0;
+  const videos = [...document.querySelectorAll('video[data-src]')];
+  if (videos.length) {
+    const hero = document.querySelector('.hero-video');
+    const heroSection = hero?.closest('.hero');
+    const visible = new Set();
+    let frame = 0;
 
-    function syncPreviews() {
-      previewFrame = 0;
-      let next;
-      let best = 0;
-      if (!reduced.matches && !player.open && !document.hidden) {
-        const top = header.classList.contains('is-hidden') ? 0 : header.offsetHeight;
-        for (const launch of previews) {
-          const rect = launch.getBoundingClientRect();
-          const height = Math.min(rect.bottom, innerHeight) - Math.max(rect.top, top);
-          const fraction = height / Math.min(rect.height, innerHeight - top);
-          if (fraction < 0.56 || fraction < best || (fraction === best && next === activePreview)) continue;
-          best = fraction;
-          next = launch.querySelector('video');
+    function updatePlayback() {
+      frame = 0;
+      const top = header.classList.contains('is-hidden') ? 0 : header.offsetHeight;
+      const available = innerHeight - top;
+      for (const video of videos) {
+        const isHero = video === hero;
+        const bounds = (isHero ? heroSection : video).getBoundingClientRect();
+        const visibleHeight = Math.min(innerHeight, bounds.bottom) - Math.max(top, bounds.top);
+        const eligible = !document.hidden && available > 0 && bounds.height > 0 &&
+          (isHero ? visibleHeight > 0 : visibleHeight >= 0.56 * Math.min(bounds.height, available));
+
+        if (!eligible || reduced.matches) {
+          if (visible.delete(video)) video.pause();
+          if (reduced.matches) {
+            video.classList.remove('is-playing');
+            if (eligible && !video.hasAttribute('src') && !isHero) {
+              video.preload = 'metadata';
+              video.src = video.dataset.src;
+            }
+          }
+          continue;
         }
+        if (visible.has(video)) continue;
+        visible.add(video);
+        video.muted = true;
+        const rate = Number(video.dataset.rate ?? 1);
+        video.defaultPlaybackRate = rate;
+        video.playbackRate = rate;
+        if (!video.hasAttribute('src')) {
+          if (isHero) video.preload = 'auto';
+          video.src = video.dataset.src;
+        }
+        video.play().catch(() => {});
       }
-      if (activePreview === next) return;
-      activePreview?.pause();
-      activePreview?.classList.remove('is-previewing');
-      activePreview = next;
-      if (!next) return;
-      next.muted = true;
-      if (!next.hasAttribute('src')) next.src = next.parentElement.href;
-      next.play().catch(() => {});
     }
 
-    function schedulePreviews() {
-      if (!previewFrame) previewFrame = requestAnimationFrame(syncPreviews);
+    function schedulePlayback() {
+      if (!frame) frame = requestAnimationFrame(updatePlayback);
     }
 
-    for (const launch of previews) {
-      const preview = launch.querySelector('video');
-      preview.addEventListener('playing', () => {
-        if (activePreview === preview && !reduced.matches && !player.open) preview.classList.add('is-previewing');
+    for (const video of videos) {
+      video.addEventListener('playing', () => {
+        if (!visible.has(video)) {
+          video.pause();
+          return;
+        }
+        if (video !== hero) return;
+        if ('requestVideoFrameCallback' in video) {
+          video.requestVideoFrameCallback(() => {
+            if (visible.has(video) && !video.error) video.classList.add('is-playing');
+          });
+        } else {
+          video.classList.add('is-playing');
+        }
       });
-      preview.addEventListener('error', () => preview.classList.remove('is-previewing'));
-      launch.addEventListener('click', event => {
-        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        opener = launch;
-        const poster = launch.querySelector('img');
-        const ratio = Number(poster.getAttribute('width')) / Number(poster.getAttribute('height'));
-        player.style.setProperty('--media-ratio', ratio);
-        playerTitle.textContent = launch.getAttribute('aria-label');
-        expanded.poster = poster.src;
-        expanded.src = launch.href;
-        expanded.muted = false;
-        player.showModal();
-        activePreview?.pause();
-        activePreview?.classList.remove('is-previewing');
-        activePreview = undefined;
-        expanded.play().catch(() => {});
-      });
+      video.addEventListener('error', () => video.classList.remove('is-playing'));
     }
-
-    closePlayer.addEventListener('click', () => player.close());
-    player.addEventListener('click', event => {
-      if (event.target === player) player.close();
+    addEventListener('scroll', schedulePlayback, { passive: true });
+    addEventListener('resize', schedulePlayback);
+    addEventListener('load', schedulePlayback);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) updatePlayback();
+      else schedulePlayback();
     });
-    player.addEventListener('close', () => {
-      expanded.pause();
-      expanded.removeAttribute('src');
-      expanded.load();
-      opener?.focus({ preventScroll: true });
-      schedulePreviews();
-    });
-    addEventListener('scroll', schedulePreviews, { passive: true });
-    addEventListener('resize', schedulePreviews);
-    addEventListener('load', schedulePreviews);
-    reduced.addEventListener('change', schedulePreviews);
-    document.addEventListener('visibilitychange', schedulePreviews);
-    schedulePreviews();
+    reduced.addEventListener('change', updatePlayback);
+    schedulePlayback();
   }
 
   const form = document.querySelector('.booking-form');
-  form?.addEventListener('submit', event => {
+  if (!form) return;
+
+  const customCity = form.elements.customCity;
+  const customCityField = customCity.closest('label');
+
+  function syncCustomCity() {
+    const show = form.elements.city.value === 'other';
+    customCityField.hidden = !show;
+    customCity.disabled = !show;
+    customCity.required = show;
+  }
+
+  form.addEventListener('change', syncCustomCity);
+  addEventListener('pageshow', syncCustomCity);
+  syncCustomCity();
+
+  form.addEventListener('submit', event => {
     event.preventDefault();
     const data = new FormData(form);
-    const template = JSON.parse(form.dataset.template);
-    const language = document.documentElement.lang;
-    const dateValue = data.get('date');
-    const date = new Date(dateValue + 'T00:00:00Z');
-    const formattedDate = language === 'kk' ? dateValue.split('-').reverse().join('.') : new Intl.DateTimeFormat(language, {
-      dateStyle: 'long', timeZone: 'UTC',
-    }).format(date);
+    const [greeting, dateLabel, cityLabel, formatLabel, datedClosing, flexibleClosing] = JSON.parse(form.dataset.template);
+    const date = data.get('date').trim();
+    const city = data.get('city') === 'other' ? data.get('customCity').trim() : data.get('city');
     const message = [
-      template[0], template[1] + formattedDate, template[2] + data.get('city').trim(),
-      template[3] + data.get('format'), template[4],
+      greeting,
+      ...(date ? [dateLabel + date] : []),
+      cityLabel + city,
+      formatLabel + data.get('format'),
+      date ? datedClosing : flexibleClosing,
     ].join('\n');
     location.assign(form.action + '?text=' + encodeURIComponent(message));
   });

@@ -32,14 +32,36 @@
         <div><p class="eyebrow">DJ ERA · Петропавловск · Астана · Кокшетау</p><h1>Контакты</h1><p class="lead">Расскажите о событии в WhatsApp, чтобы узнать, свободна ли дата, и обсудить стоимость выступления.</p>
           <div class="contact-links"><a href="https://wa.me/77068086686"><div>Написать в WhatsApp<small>+7 706 808 6686</small></div><span aria-hidden="true">↗</span></a><a href="https://instagram.com/_eraassyl"><div>DJ ERA в Instagram<small>@_eraassyl</small></div><span aria-hidden="true">↗</span></a></div>
         </div>
-        <form class="booking-form" action="https://wa.me/77068086686" data-template="[&quot;Здравствуйте, Ерасыл! Хочу заказать DJ-сет.&quot;,&quot;Дата: &quot;,&quot;Город: &quot;,&quot;Формат: &quot;,&quot;Подскажите, свободны ли вы и сколько будет стоить выступление?&quot;]">
-          <label>Дата<input required type="date" name="date"></label>
-          <label>Город<input required type="text" autocomplete="address-level2" name="city" maxlength="120"></label>
-          <label>Формат мероприятия<select required name="format"><option value="">Выберите формат</option><option>Фестиваль</option><option>Корпоратив</option><option>Клуб</option><option>Другое</option></select></label>
-          <button class="button solid" type="submit">Отправить заявку в WhatsApp <span aria-hidden="true">↗</span></button>
+        <form class="booking-form" action="https://wa.me/77068086686" data-template="[&quot;Здравствуйте, Ерасыл! Хочу заказать DJ-сет.&quot;,&quot;Дата: &quot;,&quot;Город: &quot;,&quot;Формат: &quot;,&quot;Подскажите, свободны ли вы в это время и сколько будет стоить выступление?&quot;,&quot;Подскажите, какие даты у вас свободны и сколько будет стоить выступление?&quot;]">
+          <label class="booking-field">
+            <span class="booking-field-title">Когда мероприятие?<span class="booking-optional" aria-hidden="true">Необязательно</span></span>
+            <input type="text" name="date" placeholder="Например, 20 февраля или в начале марта" maxlength="120">
+          </label>
+          <fieldset class="booking-group">
+            <legend>Город</legend>
+            <div class="booking-choices">
+              <label class="booking-choice"><input type="radio" name="city" value="Петропавловск" required><span>Петропавловск</span></label>
+              <label class="booking-choice"><input type="radio" name="city" value="Астана" required><span>Астана</span></label>
+              <label class="booking-choice"><input type="radio" name="city" value="Кокшетау" required><span>Кокшетау</span></label>
+              <label class="booking-choice"><input type="radio" name="city" value="other" required><span>Другой город</span></label>
+            </div>
+            <label class="booking-field booking-custom-city" hidden>
+              Название города
+              <input type="text" name="customCity" placeholder="Например, Алматы" autocomplete="address-level2" pattern=".*\S.*" maxlength="120" disabled>
+            </label>
+          </fieldset>
+          <fieldset class="booking-group">
+            <legend>Формат мероприятия</legend>
+            <div class="booking-choices">
+              <label class="booking-choice"><input type="radio" name="format" value="Фестиваль" required><span>Фестиваль</span></label>
+              <label class="booking-choice"><input type="radio" name="format" value="Корпоратив" required><span>Корпоратив</span></label>
+              <label class="booking-choice"><input type="radio" name="format" value="Клуб" required><span>Клуб</span></label>
+              <label class="booking-choice"><input type="radio" name="format" value="Другое" required><span>Другое</span></label>
+            </div>
+          </fieldset>
+          <button class="button solid" type="submit">Продолжить в WhatsApp <span aria-hidden="true">↗</span></button>
         </form>
       </section></main>
-
   <footer class="site-footer"><div class="wrap footer-inner">
     <a class="wordmark" href="./index.html"><img src="./assets/logo-dark.png" width="984" height="313" alt="DJ ERA BLENDS" loading="lazy" decoding="async"></a>
     <p>Петропавловск · Астана · Кокшетау</p>
